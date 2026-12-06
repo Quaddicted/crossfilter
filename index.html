@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quaddicted DC.js Dashboard</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/dc@4/dist/style/dc.min.css">
+<style>
+  :root {
+    --bg: #12141a; --card: #1c1f28; --border: #2a2e3a;
+    --text: #d7dae2; --muted: #8b91a0; --accent: #e2b714;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 10px 12px; border-bottom: 1px solid var(--border);
+           display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header h1 a { color: var(--accent); text-decoration: none; }
+  header .subtitle { color: var(--muted); font-size: .85rem; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .controls input[type=search] { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); min-width: 280px; font-size: .9rem; }
+  .controls button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); cursor: pointer; font-size: .9rem; }
+  .controls button:hover { border-color: var(--accent); color: var(--accent); }
+  .status { padding: 2px 12px; color: var(--muted); font-size: .85rem; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+          gap: 8px; padding: 8px 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+  .card h2 { margin: 0 0 2px; font-size: .85rem; font-weight: 600; color: var(--muted);
+             font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+             cursor: pointer; user-select: none; }
+  .tri { display: inline-block; margin-right: 6px; color: var(--muted);
+         transition: transform .15s; font-size: .8rem; }
+  .card:not(.collapsed) .tri { transform: rotate(90deg); }
+  .card.collapsed .chart { display: none; }
+  .card .chart { width: 100%; }
+  .wide { grid-column: 1 / -1; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; cursor: pointer; white-space: nowrap; }
+  th:hover { color: var(--accent); }
+  td a { color: var(--accent); text-decoration: none; margin-right: 8px; }
+  .tags-cell span { display: inline-block; background: #262a35; border-radius: 4px;
+                    padding: 1px 6px; margin: 1px 3px 1px 0; font-size: .75rem; }
+  #loading { text-align: center; padding: 40px; color: var(--muted); font-size: 1.1rem; }
+  .dc-chart g.axis text, .dc-chart g.tick text { fill: var(--muted); font-size: 10px; }
+  .dc-chart .axis line, .dc-chart .axis path { stroke: var(--border); }
+  .dc-chart text { fill: var(--text); }
+  .dc-chart .grid-line line { stroke: var(--border); stroke-opacity: .4; }
+  .dc-chart .brush .extent { fill: var(--accent); fill-opacity: .2; }
+  .pie-slice, .bar, .line, .dot { fill-opacity: .85; stroke: none; }
+  .dc-chart rect.selected, .dc-chart rect:hover { fill-opacity: 1; }
+  .dc-chart path.line { fill: none; stroke-width: 2; }
+  .dc-chart g.row text { font-size: 11px; }
+  footer { padding: 8px 12px; color: var(--muted); font-size: .8rem; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1><a href="https://www.quaddicted.com/">Quaddicted</a> Dashboard</h1>
+    <div class="subtitle">Interactive DC.js/crossfilter exploration of the Quaddicted API v1</div>
+  </div>
+  <div class="controls">
+    <input type="search" id="search" placeholder="Search titles, descriptions, authors, tags…">
+    <button id="reset">Reset all filters</button>
+  </div>
+</header>
+
+<div class="status" id="status">Loading data from the Quaddicted API…</div>
+<div class="status" id="note"></div>
+<div id="loading">Loading…</div>
+
+<div class="grid" id="grid" style="display:none">
+  <div class="card">
+    <h2>release_date</h2>
+    <div id="year-chart" class="chart"></div>
+  </div>
+  <div id="tag-charts" style="display:contents"></div>
+  <div class="card">
+    <h2>bytes</h2>
+    <div id="bytes-chart" class="chart"></div>
+  </div>
+  <div class="card wide">
+    <h2 id="table-title">Releases</h2>
+    <table id="results">
+      <thead>
+        <tr>
+          <th data-k="sortDate">#</th>
+          <th data-k="title">Title</th>
+          <th data-k="authorsText">Authors</th>
+          <th data-k="sortDate">Released</th>
+          <th data-k="typesText">Type</th>
+          <th data-k="modesText">Modes</th>
+          <th>Links</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<footer>
+  Data from the <a href="https://discuss.quaddicted.com/t/the-quaddicted-api-v1/8136">Quaddicted API v1</a>.
+  Charts by <a href="https://dc-js.github.io/dc.js/">dc.js</a>. Please credit Quaddicted if you reuse this.
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@6.7.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/crossfilter2@1.5.4/crossfilter.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dc@4.2.7/dist/dc.min.js"></script>
+<script>
+"use strict";
+
+const API_URL = "https://www.quaddicted.com/api/v1/?q=*&fl=sha256,tags,bytes,description,urls";
+const NONE = "(none)";
+const SEP = "\x1f";
+const CHART_CAP = 15;
+
+function tagMap(tags) {
+  const m = new Map();
+  for (const t of (tags || [])) {
+    const i = t.indexOf("=");
+    if (i < 0) continue;
+    const k = t.slice(0, i), v = t.slice(i + 1);
+    if (!m.has(k)) m.set(k, new Set());
+    m.get(k).add(v);
+  }
+  return m;
+}
+
+function normDate(s) {
+  if (!s) return null;
+  const m = s.match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/);
+  if (!m) return null;
+  return `${m[1]}-${m[2] || "01"}-${m[3] || "01"}`;
+}
+
+function buildRecord(r, recIdx) {
+  const kv = tagMap(r.tags);
+  const first = k => (kv.get(k) && kv.get(k).size) ? kv.get(k).values().next().value : "";
+  const title = first("title") || first("filename") || r.sha256.slice(0, 12);
+  const dateStr = first("release_date");
+  const d = normDate(dateStr);
+  return {
+    recIdx,
+    sha256: r.sha256,
+    bytes: r.bytes || 0,
+    mb: (r.bytes || 0) / 1048576,
+    description: r.description || "",
+    urls: r.urls || [],
+    kv,
+    title,
+    dateText: dateStr,
+    sortDate: d ? Date.parse(d) : 0,
+    ts: d ? Date.parse(d) : 0,
+    search: (title + " " + (r.description || "") + " " + (r.tags || []).join(" ")).toLowerCase(),
+  };
+}
+
+const uniqReduce = {
+  add(p, v) { p.m.set(v.sha256, (p.m.get(v.sha256) || 0) + 1); return p; },
+  remove(p, v) { const c = (p.m.get(v.sha256) || 1) - 1;
+                if (c > 0) p.m.set(v.sha256, c); else p.m.delete(v.sha256); return p; },
+  init() { return { m: new Map() }; },
+};
+const uniqCount = p => p.value.m.size;
+
+let cf, records, totalRecords = 0, allRows = 0;
+let shaDim, kvDim, searchDim, tsDim, bytesDim, all;
+let kvGroup;
+const keySel = new Map();
+let sortKey = "sortDate", sortAsc = false;
+
+const brushCharts = new Set(["release_date", "bytes"]);
+
+function serializeFilter(f) {
+  if (f instanceof dc.filters.RangedFilter) return [f[0], f[1]];
+  return f;
+}
+
+function updateHash() {
+  const params = new URLSearchParams();
+  const term = document.getElementById("search").value.trim();
+  if (term) params.set("q", term);
+  for (const c of dc.chartRegistry.list()) {
+    if (!c._permalinkId) continue;
+    const filters = c.filters().map(serializeFilter);
+    if (filters.length) params.set(c._permalinkId, JSON.stringify(filters));
+  }
+  const collapsed = dc.chartRegistry.list()
+    .filter(c => c._collapsible && c._collapsed)
+    .map(c => c._permalinkId);
+  if (collapsed.length) params.set("collapsed", JSON.stringify(collapsed));
+  const hash = params.toString();
+  history.replaceState(null, "", window.location.pathname + (hash ? "#" + hash : ""));
+}
+
+function setCollapsedState(chart, collapsed) {
+  chart._collapsed = collapsed;
+  if (chart._card) chart._card.classList.toggle("collapsed", collapsed);
+}
+
+function attachCollapsible(card, chart) {
+  const h2 = card.querySelector("h2");
+  const tri = document.createElement("span");
+  tri.className = "tri";
+  tri.textContent = "▸";
+  h2.prepend(tri);
+  chart._card = card;
+  chart._collapsible = true;
+  chart._collapsed = false;
+  h2.addEventListener("click", () => {
+    setCollapsedState(chart, !chart._collapsed);
+    if (!chart._collapsed) chart.render();
+    updateHash();
+  });
+}
+
+function applyPermalink() {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (!hash) return;
+  const params = new URLSearchParams(hash);
+  const term = params.get("q");
+  if (term) document.getElementById("search").value = term;
+  const collapsedRaw = params.get("collapsed");
+  if (collapsedRaw) {
+    let collapsedList = null;
+    try {
+      const parsed = JSON.parse(collapsedRaw);
+      if (Array.isArray(parsed)) collapsedList = parsed;
+    } catch (e) { /* keep defaults */ }
+    if (collapsedList) {
+      for (const c of dc.chartRegistry.list()) {
+        if (c._collapsible) setCollapsedState(c, collapsedList.includes(c._permalinkId));
+      }
+    }
+  }
+  for (const c of dc.chartRegistry.list()) {
+    if (!c._permalinkId) continue;
+    const raw = params.get(c._permalinkId);
+    if (!raw) continue;
+    let filters;
+    try { filters = JSON.parse(raw); } catch (e) { continue; }
+    if (!Array.isArray(filters)) continue;
+    for (const f of filters) {
+      const v = brushCharts.has(c._permalinkId) && Array.isArray(f) && f.length === 2
+        ? dc.filters.RangedFilter(f[0], f[1]) : f;
+      c.filter(v);
+    }
+  }
+  if (term) searchDim.filterFunction(v => v.includes(term.toLowerCase()));
+  updateHash();
+}
+
+function truncate(s, n) {
+  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+function makeKeyFilterHandler(key, dim) {
+  return (dimension, filters) => {
+    if (!filters || !filters.length) {
+      keySel.delete(key);
+      dim.filterAll();
+    } else {
+      const sel = new Set(filters);
+      keySel.set(key, sel);
+      dim.filterFunction(idx => {
+        const values = records[idx].kv.get(key);
+        if (!values) return false;
+        for (const v of sel) if (values.has(v)) return true;
+        return false;
+      });
+    }
+    return filters;
+  };
+}
+
+function keyGroup(key) {
+  const prefix = key + SEP;
+  return { all() { return kvGroup.all().filter(g => g.key.startsWith(prefix)); } };
+}
+
+function rowChartFor(key, dim) {
+  const slug = key.replace(/[^a-zA-Z0-9_-]/g, "_");
+  const card = document.createElement("div");
+  card.className = "card";
+  const h2 = document.createElement("h2");
+  h2.textContent = key;
+  const holder = document.createElement("div");
+  holder.className = "chart";
+  holder.id = "tag-" + slug;
+  card.append(h2, holder);
+  document.getElementById("tag-charts").appendChild(card);
+
+  const chart = new dc.RowChart("#tag-" + slug)
+    .dimension(dim).group(keyGroup(key)).valueAccessor(uniqCount)
+    .ordering(d => -d.value.m.size)
+    .elasticX(true).cap(CHART_CAP).othersGrouper(false)
+    .labelOffsetX(6)
+    .ordinalColors(["#e2b714", "#4f8cc9", "#47a778", "#c95d4f", "#8e6bbf",
+                    "#d98e2b", "#5ab0b8", "#c96b9a", "#7f8cc9", "#a7a13d"]);
+  chart.keyAccessor(d => d.key.slice(key.length + 1));
+  chart.label(d => truncate(d.key.slice(key.length + 1), 42));
+  chart.title(d => d.key.slice(key.length + 1) + " : " + d.value.m.size);
+  chart.filterHandler(makeKeyFilterHandler(key, dim));
+  chart._permalinkId = key;
+  chart.xAxis().ticks(3);
+  chart.margins({ top: 2, right: 10, bottom: 18, left: 2 });
+  chart.on("preRender", c => c.width(Math.max(120, c.root().node().clientWidth)).height(260));
+  chart.on("preRedraw", c => c.width(Math.max(120, c.root().node().clientWidth)).height(260));
+  attachCollapsible(card, chart);
+  return chart;
+}
+
+function fmtList(rec, key) {
+  const s = rec.kv.get(key);
+  if (!s || !s.size) return NONE;
+  const a = Array.from(s);
+  return a.length > 5 ? a.slice(0, 5).join(", ") + ` +${a.length - 5}` : a.join(", ");
+}
+
+function renderTable() {
+  const seen = new Map();
+  for (const row of shaDim.top(Infinity)) if (!seen.has(row.sha256)) seen.set(row.sha256, records[row.recIdx]);
+  let recs = Array.from(seen.values());
+  recs.sort((a, b) => {
+    const va = a[sortKey], vb = b[sortKey];
+    const c = (typeof va === "string") ? va.localeCompare(vb) : (va - vb);
+    return sortAsc ? c : -c;
+  });
+  const filtered = all.value().m.size;
+  document.getElementById("table-title").textContent =
+    `Releases (${recs.length} shown, ${filtered} match of ${totalRecords} total)`;
+  const tb = document.querySelector("#results tbody");
+  tb.innerHTML = recs.slice(0, 200).map((r, i) => {
+    const sha = String(r.sha256).replace(/[^0-9a-fA-F]/g, "");
+    const links = [];
+    if (r.urls[0]) links.push(`<a href="${r.urls[0]}" target="_blank" rel="noopener">zip</a>`);
+    if (sha) links.push(`<a href="https://www.quaddicted.com/db/canonical/${sha}" target="_blank" rel="noopener">page</a>`);
+    const types = r.kv.get("type"), modes = r.kv.get("game_mode");
+    const tags = arr => arr.map(x => `<span>${x}</span>`).join("");
+    return `<tr><td>${i + 1}</td>
+      <td>${r.title}</td>
+      <td>${fmtList(r, "author")}</td>
+      <td>${r.dateText || NONE}</td>
+      <td>${tags(types && types.size ? Array.from(types) : [NONE])}</td>
+      <td>${tags(modes && modes.size ? Array.from(modes) : [NONE])}</td>
+      <td>${links.join("")}</td></tr>`;
+  }).join("");
+}
+
+function refresh() { dc.redrawAll(); renderTable(); }
+
+async function main() {
+  const status = document.getElementById("status");
+  try {
+    const res = await fetch(API_URL);
+    if (!res.ok) throw new Error("API returned HTTP " + res.status);
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error("Unexpected API response format");
+    records = data.map(buildRecord);
+    totalRecords = records.length;
+
+    const keyPairs = new Map();
+    allRows = [];
+    for (const rec of records) {
+      for (const [key, values] of rec.kv) {
+        if (!keyPairs.has(key)) keyPairs.set(key, 0);
+        keyPairs.set(key, keyPairs.get(key) + values.size);
+        for (const value of values) {
+          allRows.push({ sha256: rec.sha256, recIdx: rec.recIdx, key, value,
+                         pair: key + SEP + value, bytes: rec.bytes,
+                         ts: rec.ts });
+        }
+      }
+    }
+
+    cf = crossfilter(allRows);
+    shaDim = cf.dimension(d => d.sha256);
+    kvDim = cf.dimension(d => d.pair);
+    searchDim = cf.dimension(d => records[d.recIdx].search);
+    tsDim = cf.dimension(d => d.ts);
+    bytesDim = cf.dimension(d => d.bytes);
+    all = cf.groupAll();
+    all.reduce(uniqReduce.add, uniqReduce.remove, uniqReduce.init);
+
+    kvGroup = kvDim.group();
+    kvGroup.reduce(uniqReduce.add, uniqReduce.remove, uniqReduce.init);
+    kvGroup.order(p => p.m.size);
+
+    function uniqGroupOn(dim, accessor) {
+      const g = dim.group(accessor);
+      g.reduce(uniqReduce.add, uniqReduce.remove, uniqReduce.init);
+      g.order(p => p.m.size);
+      return g;
+    }
+
+    const yearStartTs = ts => { const d = new Date(ts); return Date.UTC(d.getUTCFullYear(), 0, 1); };
+    const yrMs = 365.25 * 24 * 3600 * 1000;
+    const tsValues = records.map(r => r.ts).filter(t => t > 0);
+    const tsMin = Math.min.apply(null, tsValues), tsMax = Math.max.apply(null, tsValues);
+    const tsBase = uniqGroupOn(tsDim, ts => ts > 0 ? yearStartTs(ts) : -1);
+    const tsGroup = { all() { return tsBase.all().filter(g => g.key !== -1); } };
+
+    const BYTES_UNIT = 26214400; // 25 MB histogram bin size
+    const maxBytes = Math.max.apply(null, records.map(r => r.bytes));
+    const bytesGroup = uniqGroupOn(bytesDim, b => Math.floor(b / BYTES_UNIT) * BYTES_UNIT);
+    const fmtBytes = v => v >= 1073741824 ? (v / 1073741824).toFixed(1) + " GB"
+      : v >= 1048576 ? Math.round(v / 1048576) + " MB" : Math.round(v / 1024) + " KB";
+
+    const yearChart = new dc.BarChart("#year-chart")
+      .dimension(tsDim).group(tsGroup).valueAccessor(uniqCount)
+      .x(d3.scaleTime().domain([yearStartTs(tsMin), yearStartTs(tsMax) + yrMs]))
+      .xUnits((start, end) => Math.max(1, Math.round((end - start) / yrMs)))
+      .elasticY(true).barPadding(0.2).centerBar(true)
+      .margins({ top: 5, right: 5, bottom: 18, left: 36 })
+      .renderHorizontalGridLines(true).brushOn(true).turnOnControls(true);
+    yearChart._permalinkId = "release_date";
+    attachCollapsible(document.getElementById("year-chart").closest(".card"), yearChart);
+    yearChart.on("preRender", c => c.width(Math.max(120, c.root().node().clientWidth)).height(180));
+    yearChart.on("preRedraw", c => c.width(Math.max(120, c.root().node().clientWidth)).height(180));
+
+    const bytesChart = new dc.BarChart("#bytes-chart")
+      .dimension(bytesDim).group(bytesGroup).valueAccessor(uniqCount)
+      .x(d3.scaleLinear().domain([0, Math.ceil(maxBytes / BYTES_UNIT) * BYTES_UNIT]))
+      .xUnits((start, end) => Math.max(1, Math.round((end - start) / BYTES_UNIT)))
+      .elasticY(true).barPadding(0.2).centerBar(true)
+      .margins({ top: 5, right: 5, bottom: 18, left: 36 })
+      .renderHorizontalGridLines(true).brushOn(true).turnOnControls(true);
+    bytesChart.xAxis().tickFormat(fmtBytes);
+    bytesChart._permalinkId = "bytes";
+    attachCollapsible(document.getElementById("bytes-chart").closest(".card"), bytesChart);
+    bytesChart.on("preRender", c => c.width(Math.max(120, c.root().node().clientWidth)).height(180));
+    bytesChart.on("preRedraw", c => c.width(Math.max(120, c.root().node().clientWidth)).height(180));
+
+    const noChartKeys = /^(link|link:.*|filename|title)$/;
+    const excludedKeys = Array.from(keyPairs).sort((a, b) => b[1] - a[1]).map(e => e[0])
+      .filter(k => noChartKeys.test(k));
+    document.getElementById("note").textContent =
+      `No charts are generated for the tag${excludedKeys.length === 1 ? "" : "s"}: ` +
+      excludedKeys.join(", ") + ".";
+    const sortedKeys = Array.from(keyPairs).sort((a, b) => b[1] - a[1]).map(e => e[0])
+      .filter(k => k !== "release_date" && !noChartKeys.test(k));
+    const keyCharts = sortedKeys.map(k => rowChartFor(k, cf.dimension(d => d.recIdx)));
+
+    const charts = [yearChart, bytesChart].concat(keyCharts);
+    charts.forEach(c => c.on("filtered.post", () => { renderTable(); updateHash(); }));
+
+    document.getElementById("reset").addEventListener("click", () => {
+      document.getElementById("search").value = "";
+      searchDim.filterAll();
+      dc.filterAll();
+      refresh();
+      updateHash();
+    });
+
+    let searchTimer = null;
+    document.getElementById("search").addEventListener("input", e => {
+      clearTimeout(searchTimer);
+      const term = e.target.value.trim().toLowerCase();
+      searchTimer = setTimeout(() => {
+        searchDim.filterAll();
+        if (term) searchDim.filterFunction(v => v.includes(term));
+        refresh();
+        updateHash();
+      }, 300);
+    });
+
+    document.querySelectorAll("#results th[data-k]").forEach(th => {
+      th.addEventListener("click", () => {
+        const k = th.dataset.k;
+        if (sortKey === k) sortAsc = !sortAsc; else { sortKey = k; sortAsc = false; }
+        renderTable();
+      });
+    });
+
+    status.textContent = `Loaded ${totalRecords} releases, ${allRows.length} tag pairs, ` +
+      `${keyPairs.size} tag keys (one chart per key, top ${CHART_CAP} values each). ` +
+      `Click charts to filter; drag on bar charts to brush; the URL stores your filters.`;
+    document.getElementById("loading").style.display = "none";
+    document.getElementById("grid").style.display = "";
+    dc.renderAll();
+    applyPermalink();   // after first render: brush filters need chart roots to exist
+    renderTable();
+    updateHash();
+  } catch (err) {
+    status.textContent = "Failed to load data: " + err.message;
+    document.getElementById("loading").style.display = "none";
+  }
+}
+
+main();
+</script>
+</body>
+</html>
